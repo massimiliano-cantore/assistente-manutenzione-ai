@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><title>Cerca nei documenti</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:system-ui,Segoe UI,sans-serif;margin:0;background:#f6f7f9;color:#1d1f23}
+header{padding:28px 16px 12px;text-align:center}
+h1{font-size:22px;margin:0 0 14px;font-weight:600}
+form{display:flex;gap:8px;max-width:720px;margin:0 auto}
+input{flex:1;font:inherit;font-size:17px;padding:11px 16px;border:1px solid #c3c7cf;border-radius:24px;outline:none}
+input:focus{border-color:#1f5fbf;box-shadow:0 0 0 3px #1f5fbf22}
+button{font:inherit;padding:0 22px;border:0;border-radius:24px;background:#1f5fbf;color:#fff;cursor:pointer}
+#stato{text-align:center;color:#666;font-size:13px;margin:10px}
+main{max-width:1100px;margin:0 auto;padding:8px 16px 40px;display:grid;gap:16px}
+section{background:#fff;border:1px solid #e1e4e8;border-radius:10px;padding:14px 18px}
+section h2{font-size:15px;margin:0 0 10px;color:#1f5fbf}
+.doc{padding:7px 0;border-top:1px solid #f0f1f3;display:grid;grid-template-columns:1fr auto;gap:2px 12px}
+.doc:first-of-type{border-top:0}
+.doc a{color:#1a0dab;text-decoration:none;font-weight:500;word-break:break-word}
+.doc a:hover{text-decoration:underline}
+.data{color:#555;font-size:13px;white-space:nowrap}
+.dove{grid-column:1/3;color:#0b6b3a;font-size:12px;word-break:break-all}
+.ultima{display:inline-block;font-size:11px;background:#e5f3ea;color:#0b6b3a;border-radius:8px;padding:1px 7px;margin-left:6px}
+details{grid-column:1/3;font-size:13px;color:#555}
+details .doc{padding-left:14px}
+.vuoto{color:#888;font-size:14px}
+.modo{text-align:center;font-size:12px;color:#5f6368;margin:-4px 0 8px}.modo a{color:#1f5fbf;cursor:pointer}
+.modo .agente{display:block;margin-top:4px;color:#188038}
+.sig{display:inline-block;font-size:11px;background:#fef3e0;color:#8a5300;border-radius:8px;padding:1px 7px;margin-left:6px}
+.passaggio{grid-column:1/3;font-size:13px;color:#444;font-style:italic;border-left:3px solid #f2c77b;padding-left:8px;margin:2px 0}
+.altro{display:flex;justify-content:space-between;align-items:center}
+.nav{text-align:center;font-size:13px;margin-top:6px}.nav a{color:#1f5fbf}
+#conv{max-width:1100px;margin:10px auto;border:2px solid #188038}#conv .m{margin:8px 0;padding:8px 12px;
+border-radius:8px;line-height:1.45}#conv .u{background:#e8f0fe}#conv .a{background:#f1f8f3}#fc{display:flex;gap:6px}
+#fc input{flex:1;padding:8px;border:1px solid #ccc;border-radius:6px}#chiedi{background:#188038}
+.proposta{border:2px solid #1a73e8;grid-column:1/-1}.proposta p{margin:4px 0 10px}#esci{position:fixed;top:10px;right:16px;font-size:13px;color:#666}
+#occupato{position:fixed;inset:0;background:rgba(240,242,246,.85);display:flex;align-items:center;justify-content:center;z-index:9}
+#occupato div{background:#fff;border:1px solid #ccd;border-radius:10px;padding:30px 40px;max-width:560px;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.08)}
+#occupato h1{font-size:20px;color:#a60;margin:0 0 10px}</style></head><body><a id="esci" href="/esci" hidden>Esci</a><script>if(!["localhost","127.0.0.1"].includes(location.hostname))document.getElementById("esci").hidden=false</script>
+<header>
+  <h1>Cerca nei documenti dei prodotti</h1>
+  <form id="f"><input id="q" placeholder="Codice, parola o domanda (es. 40810, nottolino, schema di collegamento della 3560035 con la consolle 71012)" autofocus>
+  <button>Cerca</button> <button type="button" id="chiedi" title="Risposta scritta a partire dai documenti">Chiedi</button></form>
+  <div class="nav"><a href="/">Vai all'assistente tecnico</a></div>
+</header>
+<section id="conv" hidden><h2>Conversazione sui documenti</h2><div id="msg"></div>
+  <form id="fc"><input id="qc" placeholder="Altra domanda o precisazione..."><button>Invia</button>
+  <button type="button" id="nuova">Nuova conversazione</button></form></section>
+<div id="stato"></div><div id="modo" class="modo"></div>
+<main id="r"></main>
+<script>
+const r = document.getElementById("r"), stato = document.getElementById("stato"), q = document.getElementById("q");
+const modoDiv = document.getElementById("modo");
+const NOMI_MODO = {esatta: "per parole esatte", semantica: "per significato", ibrida: "ibrida (codici e significato)"};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const link = d => `/api/documenti/apri?p=${encodeURIComponent(d.percorso)}`;
+const data = d => d.data ? d.data.split("-").reverse().join("/") : "";
+function riga(d, ultima) {
+  const old = d.superato ? '<span class="sig" title="in una cartella Old: versione superata">versione superata (Old)</span>' : "";
+  const sig = d.trovato_per === "significato" ? '<span class="sig" title="non contiene le parole cercate, ma parla della stessa cosa">simile per significato</span>' : "";
+  let h = `<div class="doc"><div><a href="${link(d)}" target="_blank">${esc(d.titolo)}</a>${ultima ? '<span class="ultima">ultima versione</span>' : ""}${sig}${old}${d.tipo_doc ? `<span class="sig">${esc({circuiti: "schema elettrico", collegamenti: "collegamento", montaggio: "piano di montaggio", istruzioni: "istruzioni", firmware: "firmware", schemi: "schema"}[d.tipo_doc] || d.tipo_doc.replace(/^altro:/, ""))}</span>` : ""}</div>
+    <div class="data">${data(d)}</div><div class="dove">${esc(d.percorso)}</div>`;
+  if (d.passaggio) h += `<div class="passaggio">…${esc(d.passaggio)}…</div>`;
+  if (d.versioni_precedenti && d.versioni_precedenti.length)
+    h += `<details><summary>${d.versioni_precedenti.length} versioni precedenti</summary>${d.versioni_precedenti.map(v => riga(v)).join("")}</details>`;
+  return h + "</div>";
+}
+function riquadro(titolo, docs, ultima, vuoto) {
+  return `<section><h2>${titolo} (${docs.length})</h2>${docs.length ? docs.map(d => riga(d, ultima)).join("") : `<div class="vuoto">${vuoto}</div>`}</section>`;
+}
+function proposta(j) {
+  const NOMI = {schemi: "schemi", circuiti: "schemi elettrici", collegamenti: "schemi di collegamento", montaggio: "piani di montaggio", istruzioni: "istruzioni", firmware: "file firmware"};
+  const d = j.domanda, tipi = d.tipi || (d.tipo ? [d.tipo] : []);
+  const nomeTipo = t => NOMI[t] || t.replace(/^altro:/, "");
+  const cosa = tipi.length ? tipi.map(nomeTipo).join(" e ") : "documenti";
+  const su = [...d.codici, ...d.parole.filter(w => !/^(schem|istruz|manual|document|firm|fw|pian|montagg|circuit|elettric|collegam)/.test(w))].join(", ");
+  let testa;
+  if (j.ricerca && j.ricerca.codici_assenti)
+    testa = `Nessun documento contiene <b>${d.codici.map(esc).join(", ")}</b>. Questi sono i più vicini per significato:`;
+  else if (!j.proposti || !j.proposti.length)
+    testa = `Non ho trovato ${cosa} su <b>${esc(su)}</b>.`;
+  else if (d.codici.length > 1 && !d.tutti_i_codici)
+    testa = `Nessuno ${cosa === "documenti" ? "dei documenti" : "degli " + cosa} cita insieme ${d.codici.map(esc).join(" e ")}: ${d.codici_mancanti.map(esc).join(", ")} non compare. Questi citano ${d.codici.filter(c => !d.codici_mancanti.includes(c)).map(esc).join(" e ")}:`;
+  else
+    testa = j.proposti.length === 1 ? `Ho trovato questo ${cosa === "file firmware" ? "file firmware" : "documento"} su <b>${esc(su)}</b>:` : `Ho trovato ${j.proposti.length} ${cosa} su <b>${esc(su)}</b>:`;
+  if (d.solo_codice_base && d.solo_codice_base.length && j.proposti && j.proposti.length)
+    testa = `Non ho trovato ${cosa} specifiche per <b>${d.solo_codice_base.map(esc).join(", ")}</b>. Queste sono del modello base (${d.solo_codice_base.map(c => esc(c.replace(/[A-Z]+$/, ""))).join(", ")}):`;
+  if (d.tipi_mancanti && d.tipi_mancanti.length && j.proposti && j.proposti.length)
+    testa += `<br><span style="color:#a60">Non ho trovato ${d.tipi_mancanti.map(nomeTipo).join(" né ")} su <b>${esc(su)}</b>.</span>`;
+  const note = [];
+  if (d.elenchi_esclusi) note.push(`${d.elenchi_esclusi} elenchi (codici a barre, listini, distinte)`);
+  if (d.altri_esclusi) note.push(`${d.altri_esclusi} documenti che non sono ${cosa}`);
+  const nota = note.length ? `<p class="data">Non mostrati: ${note.join(" e ")} che citano gli stessi codici. Per vederli cerca solo i codici.</p>` : "";
+  return `<section class="proposta"><h2>Risposta</h2><p>${testa}</p>${(j.proposti || []).map(x => riga(x)).join("")}${nota}</section>`;
+}
+function descriviModo(j, testo) {
+  const m = j.ricerca;
+  if (!m) return "";
+  let h = `Ricerca ${NOMI_MODO[m.modo] || m.modo} — ${esc(m.motivo)}`;
+  if (m.semantica_disponibile)
+    h += ` · <a data-modo="${m.alternativa}">cerca invece ${NOMI_MODO[m.alternativa]}</a>`;
+  if (m.scelto_da === "tecnico") h += ` · <a data-modo="">torna alla scelta automatica</a>`;
+  if (m.serve_agente)
+    h += `<span class="agente">Per conteggi, elenchi di articoli o collegamenti sullo schema premi <b>Chiedi</b>: risponde l'assistente calcolando sui dati.</span>`;
+  return h;
+}
+let dopoOccupato = null;
+function occupato(messaggio, riprova) {
+  // banner a metà pagina; ogni 15 secondi controlla se l'aggiornamento è finito e poi rifà l'operazione
+  dopoOccupato = riprova;
+  if (!document.getElementById("occupato")) {
+    document.body.insertAdjacentHTML("beforeend", `<div id="occupato"><div><h1>Sistema occupato</h1><p>${esc(messaggio)}</p><p style="color:#777;font-size:13px">La pagina torna disponibile da sola appena l'aggiornamento è finito.</p></div></div>`);
+    const controlla = async () => {
+      try {
+        const res = await fetch("/api/documenti/cerca?q=_");
+        if (res.status !== 503) {
+          document.getElementById("occupato").remove(); stato.textContent = "";
+          if (dopoOccupato) dopoOccupato();
+          return;
+        }
+      } catch (e) { /* server in riavvio */ }
+      setTimeout(controlla, 15000);
+    };
+    setTimeout(controlla, 15000);
+  }
+}
+
+async function cerca(testo, modo) {
+  if (!testo.trim()) return;
+  history.replaceState(null, "", "?q=" + encodeURIComponent(testo) + (modo ? "&modo=" + modo : ""));
+  stato.textContent = "Ricerca in corso..."; r.innerHTML = ""; modoDiv.innerHTML = "";
+  try {
+    const res = await fetch("/api/documenti/cerca?q=" + encodeURIComponent(testo) + (modo ? "&modo=" + modo : ""));
+    const j = await res.json();
+    if (j.occupato) { stato.textContent = ""; occupato(j.detail, () => cerca(testo, modo)); return; }
+    if (!res.ok) { stato.textContent = j.detail || "Errore nella ricerca"; return; }
+    stato.textContent = `${j.totale} ${j.totale === 1 ? "documento trovato" : "documenti trovati"} per "${testo}"` + (j.domanda ? (j.domanda.capita_da === "ai" ? " · domanda capita dall'AI" : " · domanda capita con le regole (AI non disponibile)") : "");
+    modoDiv.innerHTML = descriviModo(j, testo);
+    modoDiv.querySelectorAll("a[data-modo]").forEach(a => a.onclick = () => cerca(testo, a.dataset.modo || undefined));
+    r.innerHTML = (j.domanda ? proposta(j) : "") + riquadro("Istruzioni", j.istruzioni, true, "Nessuna istruzione trovata")
+      + riquadro("Schemi", j.schemi, false, "Nessuno schema trovato")
+      + riquadro("Altri documenti", j.altri, false, "Nessun altro documento");
+  } catch (e) { stato.textContent = "Errore di collegamento: " + e; }
+}
+let thread = null;
+const conv = document.getElementById("conv"), msg = document.getElementById("msg");
+function formatta(t) {
+  return esc(t).replace(/\[([^\]]+)\]\((\/api\/documenti\/apri\?p=[^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+}
+async function chiedi(testo) {
+  if (!testo.trim()) return;
+  conv.hidden = false;
+  msg.insertAdjacentHTML("beforeend", `<div class="m u">${esc(testo)}</div><div class="m a" id="attesa">Sto leggendo i documenti...</div>`);
+  try {
+    const res = await fetch("/api/chat", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({messaggio: (thread ? "" : "Domanda sui documenti dei prodotti (usa cerca_documenti e leggi_documento): ") + testo, thread_id: thread})});
+    const j = await res.json();
+    document.getElementById("attesa").remove();
+    if (j.occupato) { occupato(j.detail, null); msg.insertAdjacentHTML("beforeend", `<div class="m a">Sistema occupato: rimanda la domanda quando l'aggiornamento è finito.</div>`); return; }
+    if (res.status === 403) { msg.insertAdjacentHTML("beforeend", `<div class="m a">La conversazione è disponibile solo sul PC dell'assistente: da qui usa Cerca.</div>`); return; }
+    if (!res.ok) { msg.insertAdjacentHTML("beforeend", `<div class="m a">Errore: ${esc(j.detail || res.status)}</div>`); return; }
+    thread = j.thread_id;
+    msg.insertAdjacentHTML("beforeend", `<div class="m a">${formatta(j.testo)}</div>`);
+  } catch (e) { document.getElementById("attesa")?.remove(); msg.insertAdjacentHTML("beforeend", `<div class="m a">Errore di collegamento: ${esc(e)}</div>`); }
+}
+document.getElementById("chiedi").onclick = () => { thread = null; msg.innerHTML = ""; chiedi(q.value); cerca(q.value); };
+document.getElementById("fc").onsubmit = e => { e.preventDefault(); const t = document.getElementById("qc"); chiedi(t.value); t.value = ""; };
+document.getElementById("nuova").onclick = () => { thread = null; msg.innerHTML = ""; conv.hidden = true; };
+document.getElementById("f").onsubmit = e => { e.preventDefault(); cerca(q.value); };
+const parametri = new URLSearchParams(location.search), iniziale = parametri.get("q");
+if (iniziale) { q.value = iniziale; cerca(iniziale, parametri.get("modo") || undefined); }
+</script></body></html>
