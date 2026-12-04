@@ -13,7 +13,7 @@ RG=kyros-rg
 LUOGO=italynorth                         # Milano
 ACR=kyrosacr$RANDOM                      # nome unico, solo lettere minuscole e cifre
 AMBIENTE=kyros-env
-REPO=massimiliano-cantore/assistente-manutenzione-ai
+REPO=massimiliano-cantore@333771096/assistente-manutenzione-ai@1482359220   # formato con ID usato da GitHub per OIDC
 SUB=$(az account show --query id -o tsv)
 TENANT=$(az account show --query tenantId -o tsv)
 
