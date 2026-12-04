@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
 import uuid
 from dataclasses import asdict, dataclass, field
 
@@ -31,21 +33,52 @@ class Risposta:
         return asdict(self)
 
 
-def messaggio_errore(e: Exception) -> str:
-    """Messaggio comprensibile per il tecnico sugli errori più comuni del fornitore del modello."""
+_NOMI = {"anthropic": "Claude (Anthropic)", "groq": "Groq", "openai": "OpenAI", "ollama": "Ollama"}
+
+
+def _attesa(t: str) -> str:
+    """Tempo di attesa suggerito dal fornitore ("try again in 16.36s" / "retry after 20"), già arrotondato."""
+    m = re.search(r"(?:try again in|retry after)\s*(?:(\d+)m)?\s*([\d.]+)\s*s?", t)
+    if not m:
+        return "tra un minuto"
+    secondi = int(m.group(1) or 0) * 60 + math.ceil(float(m.group(2)))
+    return f"tra {secondi} secondi" if secondi < 120 else f"tra {math.ceil(secondi / 60)} minuti"
+
+
+def messaggio_errore(e: Exception, provider: str | None = None) -> str:
+    """Messaggio comprensibile per il tecnico sugli errori più comuni del fornitore del modello.
+
+    L'ordine dei controlli conta: un 429 di Groq contiene un link a ".../settings/billing", quindi il limite di
+    richieste va riconosciuto prima dei problemi di credito. In fondo al messaggio c'è il motivo tecnico originale.
+    """
     t = str(e).lower()
-    if "credit balance" in t or "billing" in t or "insufficient" in t:
-        return ("Il credito dell'API Claude è esaurito: ricaricalo dalla Console Anthropic (Settings > Billing) "
-                "e riprova. La ricerca nei documenti (Cerca) funziona comunque.")
-    if "web_search" in t or "web search" in t:
-        return "La ricerca web di Claude non è abilitata per questo account: va attivata nella Console Anthropic."
-    if "401" in t or "authentication" in t or "api key" in t:
-        return "La chiave API non è valida: controlla la chiave nel file .env."
-    if "429" in t or "rate limit" in t or "overloaded" in t or "529" in t:
-        return "Il servizio del modello è sovraccarico o hai superato il limite di richieste: riprova tra un minuto."
-    if "timeout" in t or "timed out" in t:
-        return "La richiesta ha impiegato troppo tempo: riprova, o semplifica la domanda."
-    return "Si è verificato un errore nel servizio. Riprova tra poco."
+    nome = _NOMI.get((provider or "").lower(), "del modello")
+    fornitore = f"di {nome}" if nome != "del modello" else nome
+    if "429" in t or "rate limit" in t or "rate_limit" in t:
+        quale = "al giorno" if "per day" in t else "al minuto" if "per minute" in t else ""
+        testo = (f"Limite di richieste {fornitore} raggiunto{' (' + quale + ')' if quale else ''}: "
+                 f"riprova {_attesa(t)}.")
+    elif "overloaded" in t or "529" in t or "503" in t:
+        testo = f"Il servizio {fornitore} è sovraccarico in questo momento: riprova tra un minuto."
+    elif "credit balance" in t or "insufficient_quota" in t or "insufficient credit" in t:
+        dove = " dalla Console Anthropic (Settings > Billing)" if provider == "anthropic" else ""
+        testo = (f"Il credito {fornitore} è esaurito: ricaricalo{dove} e riprova. "
+                 "La ricerca nei documenti (Cerca) funziona comunque.")
+    elif "web_search" in t or "web search" in t:
+        testo = "La ricerca web di Claude non è abilitata per questo account: va attivata nella Console Anthropic."
+    elif "401" in t or "authentication" in t or "invalid api key" in t or "invalid x-api-key" in t:
+        testo = f"La chiave API {fornitore} non è valida o è scaduta: controlla la chiave nel file .env."
+    elif "timeout" in t or "timed out" in t:
+        testo = "La richiesta ha impiegato troppo tempo: riprova, o semplifica la domanda."
+    else:
+        testo = "Si è verificato un errore nel servizio. Riprova tra poco."
+    return f"{testo}\n\nDettaglio tecnico: {_dettaglio(e)}"
+
+
+def _dettaglio(e: Exception) -> str:
+    """Motivo originale, accorciato e senza indirizzi (i link dei fornitori distraggono e possono contenere ID)."""
+    d = re.sub(r"https?://\S+", "", str(e)).strip()
+    return (d[:200] + "…") if len(d) > 200 else d or type(e).__name__
 
 
 def testo_di(contenuto) -> str:
@@ -108,7 +141,7 @@ class Assistente:
         except Exception as e:
             RICHIESTE.labels("errore").inc()
             log.exception("turno fallito", extra={"evento": {"thread_id": thread_id, "errore": str(e)[:300]}})
-            return Risposta(thread_id, messaggio_errore(e),
+            return Risposta(thread_id, messaggio_errore(e, self.firma.get("provider")),
                             secondi=round(c.secondi, 2) if hasattr(c, "secondi") else 0.0)
         if dopo:
             return dopo()
