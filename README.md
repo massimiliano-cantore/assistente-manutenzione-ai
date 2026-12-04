@@ -25,7 +25,7 @@ same synthetic company and archive (~7,400 repairs), from digitized repair sheet
 | Quality | Unit/integration tests with a **scripted LLM** (deterministic, no key), retrieval evaluation (hit@k, MRR) on every push, end-to-end agent evaluation with the real model (weekly / on demand), thresholds that fail the pipeline |
 | Versioning | Prompt and model configuration versioned in `config/agente.yaml` + `prompts/`; every evaluation report records config + git commit |
 | Observability | Prometheus metrics (latency, tool calls/errors, tokens, approvals), structured JSON logs, optional **Langfuse** tracing |
-| Delivery | **Docker** multi-stage (index and embedding model baked at build time), `docker compose` stack, **GitHub Actions** CI/CD, **Google Cloud Run** deploy workflow, **Kubernetes** manifests |
+| Delivery | **Docker** multi-stage (index and embedding model baked at build time), `docker compose` stack, **GitHub Actions** CI/CD, deploy workflows for **AWS** (ECR + ECS Express Mode), **Azure** (ACR + Container Apps) and **Google Cloud Run**, keyless auth via **OIDC**, **Kubernetes** manifests |
 | Electronics documentation (company mode) | Netlist read from Altium PDF bookmarks, BOM import (xls/csv), product map with board-to-board connectors, signal path across boards and series parts, components highlighted on the drawing, datasheet lookup (Mouser API, web fallback, compatible parts) with pin table extraction checked against the netlist. See `docs/CONFIGURAZIONI_CLIENTE.md` |
 | Frontend | **TypeScript + React** chat: shows every agent step and the approval card for CMMS actions |
 
@@ -110,8 +110,15 @@ so results stay comparable across prompt and model changes.
 - **CI** (every push): ruff, pytest, retrieval evaluation (fast TF-IDF + production embedding model),
   TypeScript typecheck/tests/build, Docker build and a smoke test of the whole stack.
 - **Valutazione agente** (weekly / manual): end-to-end evaluation with the real model; fails under threshold.
-- **Deploy su Google Cloud Run** (manual or on `v*` tags): builds, pushes to Artifact Registry, deploys both services.
-  One-time setup in [`deploy/cloud-run.md`](deploy/cloud-run.md). Kubernetes manifests in [`deploy/k8s`](deploy/k8s).
+- **Deploy** (manual or on `v*` tags), same two images on three clouds, each workflow ending with a smoke test of the public URL:
+
+  | Cloud | Registry → runtime | Auth from GitHub | Secret for the LLM key | Setup |
+  |---|---|---|---|---|
+  | AWS | ECR → **ECS Express Mode** (Fargate + managed ALB) | OIDC role | Secrets Manager | [`deploy/aws.md`](deploy/aws.md) |
+  | Azure | ACR → **Container Apps** (scale to zero) | OIDC federated credential | Container Apps secret | [`deploy/azure.md`](deploy/azure.md) |
+  | Google Cloud | Artifact Registry → **Cloud Run** | service account key | Secret Manager | [`deploy/cloud-run.md`](deploy/cloud-run.md) |
+
+  Kubernetes manifests in [`deploy/k8s`](deploy/k8s).
 
 ## Limits (on purpose, for a demo)
 

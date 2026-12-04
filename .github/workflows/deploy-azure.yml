@@ -1,0 +1,84 @@
+name: Deploy su Azure Container Apps
+
+# Pubblica le due immagini su Azure Container Registry e crea/aggiorna le Container Apps.
+# Nessuna password su GitHub: l'accesso avviene con OIDC (federated credential su un'app Entra ID).
+# Configurazione una tantum: vedi deploy/azure.md
+#   variabili: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RG, AZURE_ACR, AZURE_ENV
+#   secret:    GROQ_API_KEY
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  id-token: write   # necessario per OIDC
+  contents: read
+
+env:
+  RG: ${{ vars.AZURE_RG }}
+  ACR: ${{ vars.AZURE_ACR }}
+  AMBIENTE: ${{ vars.AZURE_ENV }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build e push delle immagini
+        run: |
+          az acr login --name "$ACR"
+          for t in cmms assistente; do
+            docker build -f docker/Dockerfile --target "$t" -t "$ACR.azurecr.io/kyros-$t:${{ github.sha }}" .
+            docker push "$ACR.azurecr.io/kyros-$t:${{ github.sha }}"
+          done
+
+      - name: CMMS (crea o aggiorna)
+        id: cmms
+        run: |
+          IMG="$ACR.azurecr.io/kyros-cmms:${{ github.sha }}"
+          if az containerapp show -g "$RG" -n kyros-cmms >/dev/null 2>&1; then
+            az containerapp update -g "$RG" -n kyros-cmms --image "$IMG" >/dev/null
+          else
+            az containerapp create -g "$RG" -n kyros-cmms --environment "$AMBIENTE" --image "$IMG" \
+              --registry-server "$ACR.azurecr.io" --registry-identity system \
+              --ingress external --target-port 8001 --cpu 0.5 --memory 1Gi \
+              --min-replicas 0 --max-replicas 1 --env-vars DB_CMMS=/tmp/cmms.db >/dev/null
+          fi
+          echo "url=https://$(az containerapp show -g "$RG" -n kyros-cmms --query properties.configuration.ingress.fqdn -o tsv)" >> "$GITHUB_OUTPUT"
+
+      - name: Assistente (crea o aggiorna)
+        id: assistente
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CMMS_URL: ${{ steps.cmms.outputs.url }}
+        run: |
+          IMG="$ACR.azurecr.io/kyros-assistente:${{ github.sha }}"
+          if az containerapp show -g "$RG" -n kyros-assistente >/dev/null 2>&1; then
+            az containerapp secret set -g "$RG" -n kyros-assistente --secrets groq-api-key="$GROQ_API_KEY" >/dev/null
+            az containerapp update -g "$RG" -n kyros-assistente --image "$IMG" \
+              --set-env-vars CMMS_URL="$CMMS_URL" GROQ_API_KEY=secretref:groq-api-key >/dev/null
+          else
+            # 1 replica al massimo: le conversazioni sono tenute in memoria (vedi README, "Limits");
+            # 0 repliche a riposo: nessun costo quando nessuno la usa
+            az containerapp create -g "$RG" -n kyros-assistente --environment "$AMBIENTE" --image "$IMG" \
+              --registry-server "$ACR.azurecr.io" --registry-identity system \
+              --ingress external --target-port 8000 --cpu 1 --memory 2Gi \
+              --min-replicas 0 --max-replicas 1 \
+              --secrets groq-api-key="$GROQ_API_KEY" \
+              --env-vars CMMS_URL="$CMMS_URL" GROQ_API_KEY=secretref:groq-api-key >/dev/null
+          fi
+          echo "url=https://$(az containerapp show -g "$RG" -n kyros-assistente --query properties.configuration.ingress.fqdn -o tsv)" >> "$GITHUB_OUTPUT"
+
+      - name: Prova del servizio pubblicato
+        run: |
+          URL="${{ steps.assistente.outputs.url }}"
+          for i in $(seq 1 20); do curl -sf "$URL/api/salute" && break; sleep 15; done
+          curl -sf "$URL/api/salute"
+          echo "Assistente online su Azure: $URL" >> "$GITHUB_STEP_SUMMARY"

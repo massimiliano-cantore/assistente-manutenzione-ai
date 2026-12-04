@@ -1,0 +1,87 @@
+name: Deploy su AWS (ECS Express Mode)
+
+# Pubblica le due immagini su Amazon ECR e aggiorna i servizi ECS Express Mode (Fargate + load balancer gestito).
+# Nessuna chiave AWS custodita su GitHub: l'accesso avviene con OIDC (ruolo IAM assunto dal workflow).
+# Configurazione una tantum: vedi deploy/aws.md
+#   variabili: AWS_REGION, AWS_ROLE_ARN, AWS_EXECUTION_ROLE_ARN, AWS_INFRA_ROLE_ARN, AWS_GROQ_SECRET_ARN
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  id-token: write   # necessario per OIDC
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build e push delle immagini
+        env:
+          REGISTRO: ${{ steps.ecr.outputs.registry }}
+        run: |
+          for t in cmms assistente; do
+            docker build -f docker/Dockerfile --target "$t" -t "$REGISTRO/kyros-$t:${{ github.sha }}" .
+            docker push "$REGISTRO/kyros-$t:${{ github.sha }}"
+          done
+
+      - id: cmms
+        uses: aws-actions/amazon-ecs-deploy-express-service@v1
+        with:
+          service-name: kyros-cmms
+          image: ${{ steps.ecr.outputs.registry }}/kyros-cmms:${{ github.sha }}
+          execution-role-arn: ${{ vars.AWS_EXECUTION_ROLE_ARN }}
+          infrastructure-role-arn: ${{ vars.AWS_INFRA_ROLE_ARN }}
+          container-port: 8001
+          health-check-path: /health
+          cpu: 512
+          memory: 1024
+          min-task-count: 1
+          max-task-count: 1
+          environment-variables: '[{"name":"DB_CMMS","value":"/tmp/cmms.db"}]'
+
+      - name: URL del CMMS
+        id: url_cmms
+        run: |
+          URL="${{ steps.cmms.outputs.endpoint }}"
+          case "$URL" in http*) ;; *) URL="https://$URL" ;; esac
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - id: assistente
+        uses: aws-actions/amazon-ecs-deploy-express-service@v1
+        with:
+          service-name: kyros-assistente
+          image: ${{ steps.ecr.outputs.registry }}/kyros-assistente:${{ github.sha }}
+          execution-role-arn: ${{ vars.AWS_EXECUTION_ROLE_ARN }}
+          infrastructure-role-arn: ${{ vars.AWS_INFRA_ROLE_ARN }}
+          container-port: 8000
+          health-check-path: /api/salute
+          cpu: 1024
+          memory: 2048
+          # 1 istanza: le conversazioni sono tenute in memoria (vedi README, "Limits")
+          min-task-count: 1
+          max-task-count: 1
+          environment-variables: '[{"name":"CMMS_URL","value":"${{ steps.url_cmms.outputs.url }}"}]'
+          secrets: '[{"name":"GROQ_API_KEY","valueFrom":"${{ vars.AWS_GROQ_SECRET_ARN }}"}]'
+
+      - name: Prova del servizio pubblicato
+        run: |
+          URL="${{ steps.assistente.outputs.endpoint }}"
+          case "$URL" in http*) ;; *) URL="https://$URL" ;; esac
+          for i in $(seq 1 20); do curl -sf "$URL/api/salute" && break; sleep 15; done
+          curl -sf "$URL/api/salute"
+          echo "Assistente online su AWS: $URL" >> "$GITHUB_STEP_SUMMARY"
