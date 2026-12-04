@@ -48,6 +48,11 @@ aws iam create-role --role-name kyrosExpressInfraRole --assume-role-policy-docum
 aws iam attach-role-policy --role-name kyrosExpressInfraRole \
   --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices
 
+# 4b. ruoli di servizio che la console crea da sola al primo uso di ECS (servono anche al deploy automatico)
+for s in ecs.amazonaws.com elasticloadbalancing.amazonaws.com ecs.application-autoscaling.amazonaws.com; do
+  aws iam create-service-linked-role --aws-service-name $s >/dev/null 2>&1 || true
+done
+
 # 5. OIDC: GitHub Actions può assumere un ruolo, solo da questo repository
 aws iam create-open-id-connect-provider --url https://token.actions.githubusercontent.com \
   --client-id-list sts.amazonaws.com
