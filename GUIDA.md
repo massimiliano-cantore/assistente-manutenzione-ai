@@ -10,7 +10,7 @@
 3. **Chiave del modello.** Crea una chiave gratuita su console.groq.com. Su GitHub aggiungi il secret
    `GROQ_API_KEY` (*Settings → Secrets and variables → Actions*), poi lancia *Actions → Valutazione agente*.
    Il numero che esce (es. 11/12) va nel README e nel CV.
-4. **Cloud.** Segui [`deploy/cloud-run.md`](deploy/cloud-run.md) (circa 20 minuti), poi lancia il workflow di deploy.
+4. **Cloud.** Scegli un cloud e segui la sua guida (circa 20-30 minuti): [AWS](deploy/aws.md), [Azure](deploy/azure.md) o [Google Cloud Run](deploy/cloud-run.md); poi lancia il workflow di deploy corrispondente.
    Ottieni un URL pubblico da mettere su CV e LinkedIn.
 5. **Farlo girare:** vedi la sezione 1b qui sotto.
 
@@ -52,7 +52,7 @@ Poi apri http://localhost:8000. La prima volta scarica il modello di embedding (
 | Robustezza | SQL in sola lettura, conferma umana prima di scrivere, limite di passi, errori degli strumenti restituiti al modello, modelli di riserva |
 | Monitoraggio | `app/osservabilita.py`: `/metrics` per Prometheus, log JSON, Langfuse opzionale |
 | CI/CD per AI, test automatici, versionamento | `.github/workflows/`, `tests/`, `config/agente.yaml` + `prompts/`, report con commit |
-| Docker / Cloud / Kubernetes | `docker/Dockerfile`, `docker-compose.yml`, `deploy-cloud-run.yml`, `deploy/k8s/` |
+| Docker / Cloud / Kubernetes | `docker/Dockerfile`, `docker-compose.yml`, `deploy-aws.yml`, `deploy-azure.yml`, `deploy-cloud-run.yml`, `deploy/k8s/` |
 | TypeScript | `frontend/src/` (React) |
 
 ## 3. Il progetto in 60 secondi (da dire al colloquio)
@@ -61,7 +61,7 @@ Poi apri http://localhost:8000. La prima volta scarica il modello di embedding (
 su manuali e storico dei casi con Qdrant, uno interroga l'archivio in SQL in sola lettura, tre lavorano su un CMMS
 tramite API REST. Ogni scrittura nel CMMS si ferma con un interrupt e aspetta la conferma del tecnico. Il recupero
 è valutato a ogni push con hit@k e MRR, l'agente una volta a settimana con il modello vero. Se i numeri scendono
-sotto soglia, la pipeline fallisce. Gira in Docker, si pubblica su Cloud Run da GitHub Actions ed espone metriche
+sotto soglia, la pipeline fallisce. Gira in Docker, si pubblica su AWS, Azure o Cloud Run da GitHub Actions ed espone metriche
 Prometheus. Viene dal mio lavoro reale: i dati sono sintetici, ma il processo è quello di un laboratorio riparazioni vero."
 
 ## 4. Domande probabili e come rispondere
